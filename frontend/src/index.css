@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    @apply border-floor-border;
+  }
+  body {
+    @apply antialiased;
+  }
+  ::selection {
+    @apply bg-brass/30 text-ledger;
+  }
+  /* Visible keyboard focus everywhere -- never rely on the browser default
+     outline being visible against a dark background. */
+  :focus-visible {
+    outline: 2px solid #c9a227;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply bg-brass text-floor font-semibold px-5 py-2.5 rounded-sm
+           hover:bg-brass-bright transition-colors duration-150
+           disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .btn-secondary {
+    @apply border border-floor-border text-ledger font-medium px-5 py-2.5 rounded-sm
+           hover:border-brass hover:text-brass transition-colors duration-150
+           disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .input-field {
+    @apply w-full bg-floor-surface border border-floor-border rounded-sm px-4 py-2.5
+           text-ledger placeholder:text-ledger/40 focus:border-brass transition-colors duration-150;
+  }
+  .card {
+    @apply bg-floor-surface border border-floor-border rounded-sm;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
