@@ -1,3 +1,5 @@
+import WatchButton from '../components/WatchButton';
+import { useAuth } from '../context/AuthContext';
 import { useEffect, useState } from 'react';
 import api from '../api/axios';
 import AuctionCard from '../components/AuctionCard';
@@ -10,6 +12,11 @@ const STATUS_FILTERS = [
 ];
 
 export default function Dashboard() {
+  const { user } = useAuth();
+  const [watching, setWatching] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [sort, setSort] = useState('ending');
+  const [maxPrice, setMaxPrice] = useState('');
   const [auctions, setAuctions] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, totalPages: 1 });
   const [status, setStatus] = useState('');
@@ -25,48 +32,79 @@ export default function Dashboard() {
     // Debounce search input so we don't fire a request on every keystroke
     const timeout = setTimeout(() => {
       api
-        .get('/auctions', {
-          params: { page: pagination.page, limit: 12, status: status || undefined, search: search || undefined },
+        .get(watching ? '/auctions/watchlist' : '/auctions', {
+          params: { page: pagination.page, limit: 12, sort, maxPrice: maxPrice || undefined, status: status || undefined, search: search || undefined },
           signal: controller.signal,
         })
         .then(({ data }) => {
+          if (controller.signal.aborted) return;
+          if (data.pagination.page > Math.max(1, data.pagination.totalPages)) {
+            setPagination({ ...data.pagination, page: Math.max(1, data.pagination.totalPages) });
+            return;
+          }
           setAuctions(data.auctions);
           setPagination(data.pagination);
         })
         .catch((err) => {
-          if (err.name !== 'CanceledError') setError('Could not load auctions.');
+          if (!controller.signal.aborted) setError(err.response?.data?.error || 'Could not load auctions.');
         })
-        .finally(() => setLoading(false));
+        .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 300);
 
     return () => {
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [status, search, pagination.page]);
+  }, [status, search, pagination.page, watching, revision, sort, maxPrice]);
 
   return (
     <div className="max-w-6xl mx-auto px-6 py-10">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-8">
         <div>
           <p className="font-ledger text-xs tracking-[0.2em] text-brass uppercase mb-1">Today's Lots</p>
-          <h1 className="font-display text-3xl">Live &amp; upcoming auctions</h1>
+          <h1 className="font-display text-3xl">{watching ? 'My watchlist' : 'All auctions'}</h1>
         </div>
 
-        <div className="flex gap-3">
+        <div className="flex flex-wrap gap-3">
           <input
+            aria-label="Search lots"
             value={search}
             onChange={(e) => {
               setSearch(e.target.value);
               setPagination((p) => ({ ...p, page: 1 }));
             }}
             placeholder="Search lots…"
-            className="input-field !w-56"
+            className="input-field sm:!w-44"
           />
+          <input type="number" min="0" step="any" aria-label="Maximum price in rupees"
+            placeholder="Max price (₹)" className="input-field sm:!w-36" value={maxPrice}
+            onChange={e => {
+              setMaxPrice(e.target.value);
+              setPagination(p => ({ ...p, page: 1 }));
+            }} />
+          <select aria-label="Sort lots" value={sort} className="input-field sm:!w-48"
+            onChange={e => {
+              setSort(e.target.value);
+              setPagination(p => ({ ...p, page: 1 }));
+            }}>
+            <option value="ending">Ending first</option>
+            <option value="newest">Newest first</option>
+            <option value="price_asc">Price low to high</option>
+            <option value="price_desc">Price high to low</option>
+          </select>
         </div>
       </div>
 
-      <div className="flex gap-2 mb-6">
+      <div className="flex flex-wrap gap-2 mb-6">
+        {user && (
+          <button aria-pressed={watching} className={watching ? 'btn-primary' : 'btn-secondary'}
+            onClick={() => {
+              setWatching(!watching);
+              setPagination(p => ({ ...p, page: 1 }));
+            }}>
+            ★ Watchlist
+          </button>
+        )}
         {STATUS_FILTERS.map((f) => (
           <button
             key={f.value}
@@ -87,7 +125,7 @@ export default function Dashboard() {
 
       {error && <p className="text-gavel-bright text-sm mb-4">{error}</p>}
 
-      {loading ? (
+      {error ? null : loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="card aspect-[4/3] animate-pulse bg-floor-raised" />
@@ -95,13 +133,20 @@ export default function Dashboard() {
         </div>
       ) : auctions.length === 0 ? (
         <div className="card p-12 text-center text-ledger/50">
-          No lots match this search. Try a different filter.
+           {watching && !search && !status && !maxPrice
+            ? 'Your watchlist is empty. Turn off Watchlist and select ☆ Watch on a lot.'
+            : 'No lots match this search. Try a different filter.'}
         </div>
       ) : (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {auctions.map((a) => (
-              <AuctionCard key={a.id} auction={a} />
+              <div key={a.id} className="relative flex flex-col">
+                <AuctionCard auction={a} />
+                <div className="absolute right-3 top-3">
+                  <WatchButton auction={a} onRemove={watching ? () => setRevision(n => n + 1) : undefined} />
+                </div>
+              </div>
             ))}
           </div>
 

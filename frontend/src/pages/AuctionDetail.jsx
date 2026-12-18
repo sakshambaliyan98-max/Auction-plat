@@ -1,3 +1,4 @@
+import WatchButton from '../components/WatchButton';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import api from '../api/axios';
@@ -146,6 +147,7 @@ export default function AuctionDetail() {
           <div>
             <p className="font-ledger text-xs tracking-[0.2em] text-brass uppercase mb-2">Lot #{auction.id}</p>
             <h1 className="font-display text-3xl leading-tight">{auction.title}</h1>
+            <WatchButton auction={auction} />
             {auction.description && <p className="text-ledger/60 text-sm mt-3">{auction.description}</p>}
           </div>
 
