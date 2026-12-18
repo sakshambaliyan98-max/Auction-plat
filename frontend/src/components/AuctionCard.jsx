@@ -12,7 +12,7 @@ export default function AuctionCard({ auction }) {
   return (
     <Link
       to={`/auctions/${auction.id}`}
-      className="card group overflow-hidden hover:border-brass transition-colors duration-150 flex flex-col"
+      className="card flex-1 group overflow-hidden hover:border-brass transition-colors duration-150 flex flex-col"
     >
       <div className="aspect-[4/3] bg-floor-raised overflow-hidden">
         {auction.image_url ? (

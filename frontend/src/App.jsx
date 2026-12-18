@@ -1,3 +1,5 @@
+import { WatchlistProvider } from './components/WatchButton';
+import { useAuth } from './context/AuthContext';
 import { Routes, Route } from 'react-router-dom';
 import Navbar from './components/Navbar';
 import ProtectedRoute from './components/ProtectedRoute';
@@ -9,9 +11,11 @@ import Profile from './pages/Profile';
 import AdminPanel from './pages/AdminPanel';
 
 export default function App() {
+  const { user } = useAuth();
   return (
     <div className="min-h-screen bg-floor text-ledger">
       <Navbar />
+      <WatchlistProvider key={user?.id || 'guest'}>
       <Routes>
         <Route path="/" element={<Dashboard />} />
         <Route path="/login" element={<Login />} />
@@ -35,6 +39,7 @@ export default function App() {
         />
         <Route path="*" element={<NotFound />} />
       </Routes>
+      </WatchlistProvider>
     </div>
   );
 }

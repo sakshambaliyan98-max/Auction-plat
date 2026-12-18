@@ -18,10 +18,31 @@ backend engineering, concurrency handling, and system design.
 - [x] React frontend — login/register, dashboard with search/filter/pagination,
       live auction detail page (countdown, live bidding, bid history, toasts),
       profile page, admin panel (create/edit/delete lots)
-- [ ] Extras not built: image upload (image_url is a plain text field instead),
-      watchlist, email notifications — see Future improvements
-- [ ] No automated test suite file (Jest/Mocha) — testing so far was manual,
-      documented below
+- [x] Private watchlists, budget filtering and date or price sorting
+- [x] MongoDB integration tests for watchlists and discovery
+- [ ] Image upload and email notifications
+
+## Watchlists and browsing
+
+Sign in and choose **Watch** on a card or lot page. The **Watchlist** button
+on the dashboard limits results to saved lots. Each account can save up to
+200 lots. Select **Watching** to remove a lot.
+
+Both `GET /api/auctions` and authenticated `GET /api/auctions/watchlist`
+accept `sort` (ending, newest, price_asc, price_desc) and an inclusive
+`maxPrice` in rupees alongside search, status, page and limit. Prices use
+the highest bid or, before bidding starts, the starting price. The dashboard
+shows prices as of the last fetch. Open a lot for live updates.
+
+Use authenticated `PUT` or `DELETE` on `/api/auctions/:id/watchlist`
+to save or remove a lot. Both return 204 on success. Add `?idsOnly=true`
+to the watchlist GET endpoint for all saved IDs.
+
+### Integration tests
+
+Run `npm ci` and `npm test` inside `backend` with Node.js 20+ and a local
+MongoDB server on port 27017. Set `TEST_MONGO_URI` to use another test
+server. The suite creates and drops its own randomly named database.
 
 ## Folder Structure
 
@@ -134,8 +155,8 @@ JWT signature). Fixed by adding a random `jti` claim to every refresh token.
 ## Future improvements
 
 - Image upload (multer + S3/Cloudinary) instead of a plain image URL field
-- Watchlist (many-to-many users↔auctions) and email/notification reminders
-- Automated test suite (Jest + supertest for API, a scripted concurrent-bid
+- Email reminders for watched lots
+- Expand automated coverage (additional API tests, a scripted concurrent-bid
   test as a permanent regression check)
 - Docker Compose for one-command local spin-up (app + a single-node Mongo
   replica set)
