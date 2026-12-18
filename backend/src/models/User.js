@@ -23,6 +23,7 @@ const userSchema = new mongoose.Schema(
       maxlength: 150,
     },
     password_hash: { type: String, required: true }, // bcrypt hash, never plaintext
+    watchlist: { type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Auction' }], select: false },
     role: { type: String, enum: ['user', 'admin'], default: 'user' },
   },
   {
