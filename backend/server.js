@@ -38,7 +38,8 @@ async function start() {
   app.set('io', io);
 
   const { registerAuctionSocketHandlers } = require('./src/sockets/auctionSocket');
-  registerAuctionSocketHandlers(io);
+  const stopClock = registerAuctionSocketHandlers(io);
+  server.once("close", stopClock);
 
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT} (${process.env.NODE_ENV || 'development'})`);

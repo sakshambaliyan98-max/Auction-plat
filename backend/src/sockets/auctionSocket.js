@@ -1,122 +1,79 @@
-// ============================================================================
-// SOCKET.IO EVENT LAYER
-// ============================================================================
-// ROOM STRATEGY:
-//   Each auction gets its own room: `auction_${id}`. A client joins that room
-//   when viewing an auction's detail page and leaves when navigating away.
-//   Broadcasting to a room (io.to(room).emit(...)) means only clients
-//   actually watching THIS auction receive updates -- not every connected
-//   user on the whole platform. This is what makes it scale: 10,000 users
-//   spread across 500 live auctions only ever receive traffic for the one
-//   room they're in.
-//
-// EVENT FLOW (client <-> server):
-//   1. Client connects                         -> 'connection'
-//   2. Client opens an auction page             -> emits 'joinAuction' {auctionId}
-//   3. Server adds socket to room               -> socket.join(`auction_${id}`)
-//   4. Any bid placed (via REST, bidController) -> server emits 'highestBidUpdated' to room
-//   5. Server's timer loop                      -> emits 'timerUpdate' to room every second
-//   6. Auction end time reached                 -> server emits 'auctionEnded' + 'winnerDeclared'
-//   7. Client leaves the page                   -> emits 'leaveAuction' {auctionId}
-//   8. Client disconnects                       -> 'disconnect' (room membership cleaned up automatically)
-//
-// WHY THE TIMER LIVES ON THE SERVER, NOT THE CLIENT:
-//   If each client just ran its own local countdown from an initial value,
-//   clients that join late, reconnect, or have clock drift would all show
-//   slightly different times. The server is the single source of truth: it
-//   computes remaining time from `end_time` (a fixed DB timestamp) on every
-//   tick and broadcasts it, so every client -- even one that just reconnected
-//   after a dropped connection -- is synchronized to the same authoritative
-//   countdown on its very next 'timerUpdate' event.
-//
-// auctionId here is a Mongo ObjectId hex string (not a numeric SQL serial
-// id), but it's used purely as an opaque room-name/lookup key throughout, so
-// nothing else in this file changes shape from the old version.
-// ============================================================================
-
-const mongoose = require('mongoose');
 const Auction = require('../models/Auction');
 
-// Tracks which auction IDs currently have an active setInterval, so we don't
-// spin up duplicate timers if this module's init function is called more than
-// once (e.g. in tests) or an auction is joined by many clients.
-const activeTimers = new Map();
+const room = id => 'auction_' + id;
+
+// Sweep even with zero viewers. A conditional write elects one publisher
+// per transition and returns the committed winner, including last-second bids.
+async function tick(io, now = new Date()) {
+  const due = Auction.find({
+    $or: [
+      { status: 'upcoming', start_time: { $lte: now } },
+      { status: 'live', end_time: { $lte: now } },
+    ],
+  }).select('end_time').lean();
+
+  for await (const lot of due) {
+    const closing = lot.end_time <= now;
+    const guard = closing
+      ? { status: { $in: ['upcoming', 'live'] }, end_time: { $lte: now } }
+      : { status: 'upcoming', start_time: { $lte: now }, end_time: { $gt: now } };
+    const updated = await Auction.findOneAndUpdate(
+      { _id: lot._id, ...guard },
+      { $set: { status: closing ? 'ended' : 'live' } },
+      { new: true }
+    );
+    if (!updated) continue;
+    const auctionId = updated.id;
+    const channel = io.to(room(auctionId));
+    channel.emit(closing ? 'auctionEnded' : 'auctionStarted', { auctionId });
+    if (closing) {
+      channel.emit('winnerDeclared', {
+        auctionId,
+        winnerId: updated.current_highest_bidder_id?.toString() ?? null,
+        winningBid: updated.current_highest_bid,
+      });
+    }
+  }
+
+  // One batched countdown query for rooms with connected spectators.
+  const ids = [];
+  for (const name of io.sockets.adapter.rooms.keys()) {
+    if (/^auction_[a-f0-9]{24}$/.test(name)) ids.push(name.slice(8));
+  }
+  if (!ids.length) return;
+  const watched = await Auction.find({ _id: { $in: ids }, status: { $ne: 'ended' } })
+    .select('end_time');
+  for (const lot of watched) {
+    io.to(room(lot.id)).emit('timerUpdate', {
+      auctionId: lot.id, remainingMs: Math.max(0, lot.end_time.getTime() - Date.now()),
+    });
+  }
+}
 
 function registerAuctionSocketHandlers(io) {
-  io.on('connection', (socket) => {
-    console.log(`Socket connected: ${socket.id}`);
-
-    socket.on('joinAuction', ({ auctionId }) => {
-      socket.join(`auction_${auctionId}`);
-      ensureTimerRunning(io, auctionId);
-    });
-
-    socket.on('leaveAuction', ({ auctionId }) => {
-      socket.leave(`auction_${auctionId}`);
-    });
-
-    socket.on('disconnect', () => {
-      console.log(`Socket disconnected: ${socket.id}`);
-      // No manual room cleanup needed -- Socket.io removes disconnected
-      // sockets from all rooms automatically.
-    });
-  });
-}
-
-// ----------------------------------------------------------------------------
-// Starts a 1-second interval broadcasting the remaining time for an auction,
-// and automatically closes the auction + declares a winner when time runs out.
-// Only one timer per auction ID runs regardless of how many clients join.
-// ----------------------------------------------------------------------------
-function ensureTimerRunning(io, auctionId) {
-  if (activeTimers.has(auctionId)) return;
-  if (!mongoose.Types.ObjectId.isValid(auctionId)) return;
-
-  const interval = setInterval(async () => {
-    const auction = await Auction.findById(auctionId).select(
-      'status start_time end_time current_highest_bid current_highest_bidder_id'
-    );
-
-    if (!auction) {
-      clearInterval(interval);
-      activeTimers.delete(auctionId);
-      return;
-    }
-
-    // Flip upcoming -> live once start_time passes, so bids are accepted
-    // (placeBid checks status === 'live') and clients see it happen without
-    // a page refresh.
-    if (auction.status === 'upcoming' && Date.now() >= auction.start_time.getTime()) {
-      await Auction.updateOne({ _id: auctionId }, { $set: { status: 'live' } });
-      auction.status = 'live';
-      io.to(`auction_${auctionId}`).emit('auctionStarted', { auctionId: String(auctionId) });
-    }
-
-    const remainingMs = auction.end_time.getTime() - Date.now();
-
-    if (remainingMs <= 0 && auction.status !== 'ended') {
-      // Auction just closed -- flip status, announce the winner, stop the timer.
-      await Auction.updateOne({ _id: auctionId }, { $set: { status: 'ended' } });
-
-      io.to(`auction_${auctionId}`).emit('auctionEnded', { auctionId: String(auctionId) });
-      io.to(`auction_${auctionId}`).emit('winnerDeclared', {
-        auctionId: String(auctionId),
-        winnerId: auction.current_highest_bidder_id ? String(auction.current_highest_bidder_id) : null,
-        winningBid: auction.current_highest_bid,
+  io.on('connection', socket => {
+    for (const [event, method] of [['joinAuction', 'join'], ['leaveAuction', 'leave']]) {
+      socket.on(event, data => {
+        const id = data?.auctionId;
+        if (typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id)) {
+          socket[method](room(id.toLowerCase()));
+        }
       });
-
-      clearInterval(interval);
-      activeTimers.delete(auctionId);
-      return;
     }
+  });
 
-    io.to(`auction_${auctionId}`).emit('timerUpdate', {
-      auctionId: String(auctionId),
-      remainingMs: Math.max(remainingMs, 0),
-    });
-  }, 1000);
-
-  activeTimers.set(auctionId, interval);
+  let stopped = false;
+  let timer;
+  async function run() {
+    try {
+      await tick(io);
+    } catch (error) {
+      console.error('Auction clock failed, retrying next tick', error);
+    }
+    if (!stopped) timer = setTimeout(run, 1000);
+  }
+  run();
+  return () => { stopped = true; clearTimeout(timer); };
 }
 
-module.exports = { registerAuctionSocketHandlers };
+module.exports = { registerAuctionSocketHandlers, tick };

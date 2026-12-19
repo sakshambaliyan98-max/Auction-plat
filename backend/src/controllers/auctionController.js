@@ -147,19 +147,18 @@ const updateAuction = asyncHandler(async (req, res) => {
     return res.status(404).json({ error: 'Auction not found' });
   }
 
-  const existing = await Auction.findById(req.params.id).select('status');
-  if (!existing) {
-    return res.status(404).json({ error: 'Auction not found' });
-  }
-  if (existing.status !== 'upcoming') {
-    return res.status(400).json({ error: 'Cannot edit an auction that has already started' });
-  }
-
-  const auction = await Auction.findByIdAndUpdate(
-    req.params.id,
+  // A scheduler tick may start this lot while the edit is in flight.
+  const auction = await Auction.findOneAndUpdate(
+    { _id: req.params.id, status: 'upcoming', start_time: { $gt: new Date() } },
     { title, description, image_url, starting_price, start_time, end_time },
     { new: true, runValidators: true }
   );
+  if (!auction) {
+    if (!await Auction.exists({ _id: req.params.id })) {
+      return res.status(404).json({ error: 'Auction not found' });
+    }
+    return res.status(400).json({ error: 'Cannot edit an auction that has already started' });
+  }
 
   res.json({ auction });
 });
