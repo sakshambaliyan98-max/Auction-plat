@@ -28,7 +28,7 @@ async function start() {
 
   const io = new Server(server, {
     cors: {
-      origin: process.env.CLIENT_URL || 'http://localhost:3000',
+      origin: process.env.CLIENT_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000',
       credentials: true,
     },
   });
@@ -38,7 +38,8 @@ async function start() {
   app.set('io', io);
 
   const { registerAuctionSocketHandlers } = require('./src/sockets/auctionSocket');
-  registerAuctionSocketHandlers(io);
+  const stopClock = registerAuctionSocketHandlers(io);
+  server.once("close", stopClock);
 
   server.listen(PORT, () => {
     console.log(`Server running on port ${PORT} (${process.env.NODE_ENV || 'development'})`);

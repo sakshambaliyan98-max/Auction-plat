@@ -5,23 +5,49 @@ backend engineering, concurrency handling, and system design.
 
 **Stack:** Node.js, Express, Socket.io, MongoDB (Mongoose), JWT, React, Tailwind
 
-## Status: Feature-complete
+## Features
 
 - [x] Auth — register/login/refresh/logout, bcryptjs, JWT + refresh tokens, roles
 - [x] Auction CRUD — pagination, search, status filter, admin-only writes
 - [x] Race-condition-safe bidding — atomic conditional `findOneAndUpdate` +
-      a multi-document transaction, verified with a 20-concurrent-request
-      stress test (see below)
+      a multi-document transaction
 - [x] Real-time layer — join/leave rooms, live bid broadcast, server-authoritative
       countdown, auto start/end, winner declaration
 - [x] Security — helmet, CORS, rate limiting, input validation, centralized errors
 - [x] React frontend — login/register, dashboard with search/filter/pagination,
       live auction detail page (countdown, live bidding, bid history, toasts),
       profile page, admin panel (create/edit/delete lots)
-- [ ] Extras not built: image upload (image_url is a plain text field instead),
-      watchlist, email notifications — see Future improvements
-- [ ] No automated test suite file (Jest/Mocha) — testing so far was manual,
-      documented below
+- [x] Private watchlists, budget filtering and date or price sorting
+- [x] MongoDB integration tests for watchlists and discovery
+- [ ] Image upload and email notifications
+
+## Watchlists and browsing
+
+Sign in and choose **Watch** on a card or lot page. The **Watchlist** button
+on the dashboard limits results to saved lots. Each account can save up to
+200 lots. Select **Watching** to remove a lot.
+
+Both `GET /api/auctions` and authenticated `GET /api/auctions/watchlist`
+accept `sort` (ending, newest, price_asc, price_desc) and an inclusive
+`maxPrice` in rupees alongside search, status, page and limit. Prices use
+the highest bid or, before bidding starts, the starting price. The dashboard
+shows prices as of the last fetch. Open a lot for live updates.
+
+Use authenticated `PUT` or `DELETE` on `/api/auctions/:id/watchlist`
+to save or remove a lot. Both return 204 on success. Add `?idsOnly=true`
+to the watchlist GET endpoint for all saved IDs.
+
+## Auction lifecycle
+
+A server-wide sweep runs at startup and approximately once a second, including when no clients are connected. It starts due lots and closes expired ones. A lot that expired during downtime goes straight to ended. Conditional writes prevent duplicate announcements during competing sweeps. Winner events use the document returned by the closing write. Bidding stops at the exclusive end time, even before the next sweep.
+
+Run a single Node instance for in-memory Socket.io rooms. Reconnecting clients should fetch the current lot because socket events are transient.
+
+### Integration tests
+
+Run `npm ci` and `npm test` inside `backend` with Node.js 20+ and a local
+MongoDB server on port 27017. Set `TEST_MONGO_URI` to use another test
+server. The suite creates and drops its own randomly named database.
 
 ## Folder Structure
 
@@ -89,27 +115,13 @@ db.users.updateOne({ email: 'you@example.com' }, { $set: { role: 'admin' } })
 ```
 Then log out and back in so your JWT picks up the new role.
 
-## What's actually been verified (not just written)
+## Regression checks
 
-This wasn't just written and assumed to work — it was run against a real
-MongoDB replica-set instance and exercised directly:
+Run `node --test test/socket.test.js` inside backend for isolated scheduler and room tests. Run `npm test` with a MongoDB replica set for the full suite. The concurrent bid test skips on standalone MongoDB. The GitHub Actions workflow starts an isolated single-node replica set and builds the frontend. The concurrency case submits 20 equal bids and checks for a single committed bid, a matching winner and rejection after expiry.
 
-- Register → login → protected routes: confirmed working
-- 401 with no token, 403 for non-admin on admin routes: confirmed
-- Input validation (bad email, short password, negative bids): confirmed rejected
-- **20 truly concurrent bid requests fired at one auction**: exactly the
-  correct bids won by strict ordering, final DB state fully consistent —
-  no duplicate winners, no lost updates, auction doc and bid ledger always
-  agreed thanks to the transaction wrapping both writes
-- Full Socket.io lifecycle observed via a live test client:
-  `auctionStarted` → `highestBidUpdated` → `auctionEnded` → `winnerDeclared`,
-  countdown ticking accurately every second
-- Frontend build verified with `vite build` (130 modules, zero errors) and
-  served with `vite preview` against the live backend
+## Render setup
 
-One real bug was caught and fixed during this process: refresh tokens issued
-within the same second collided on the unique index on `token` (identical
-JWT signature). Fixed by adding a random `jti` claim to every refresh token.
+Use the root render.yaml blueprint with a MongoDB Atlas replica set. Supply MONGODB_URI through the hosting dashboard. The blueprint generates JWT secrets and serves the built frontend and API together. Check /health, register a test account and verify bidding before sharing the service. Sleeping instances resume the auction sweep on startup.
 
 ## Design decisions worth explaining in an interview
 
@@ -134,10 +146,7 @@ JWT signature). Fixed by adding a random `jti` claim to every refresh token.
 ## Future improvements
 
 - Image upload (multer + S3/Cloudinary) instead of a plain image URL field
-- Watchlist (many-to-many users↔auctions) and email/notification reminders
-- Automated test suite (Jest + supertest for API, a scripted concurrent-bid
-  test as a permanent regression check)
+- Email reminders for watched lots
 - Docker Compose for one-command local spin-up (app + a single-node Mongo
   replica set)
-- Deployment to Render/Railway + MongoDB Atlas
 - Mermaid architecture/ER/sequence diagrams in this README

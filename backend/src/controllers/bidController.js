@@ -49,16 +49,15 @@ const asyncHandler = require('../utils/asyncHandler');
 const placeBid = asyncHandler(async (req, res) => {
   const auctionId = req.params.id;
   const bidderId = req.user.id;
-  const amount = parseFloat(req.body.amount);
+  const amount = Number(req.body.amount);
 
-  if (!amount || amount <= 0) {
+  if (!Number.isFinite(amount) || amount <= 0) {
     return res.status(400).json({ error: 'Bid amount must be positive' });
   }
   if (!mongoose.Types.ObjectId.isValid(auctionId)) {
     return res.status(404).json({ error: 'Auction not found' });
   }
 
-  const now = new Date();
   const session = await mongoose.startSession();
 
   let bid;
@@ -73,7 +72,8 @@ const placeBid = asyncHandler(async (req, res) => {
       if (!auction) {
         throw Object.assign(new Error('Auction not found'), { status: 404 });
       }
-      if (auction.status !== 'live' || now < auction.start_time || now > auction.end_time) {
+      const now = new Date(); // refresh on every transaction retry
+      if (auction.status !== 'live' || now < auction.start_time || now >= auction.end_time) {
         throw Object.assign(new Error('Auction is not currently accepting bids'), { status: 400 });
       }
       const currentFloor = auction.current_highest_bid ?? auction.starting_price;
@@ -92,8 +92,11 @@ const placeBid = asyncHandler(async (req, res) => {
         {
           _id: auctionId,
           status: 'live',
-          start_time: { $lte: now },
-          end_time: { $gte: now },
+          // Recheck the deadline on MongoDB at the conditional write.
+          $expr: { $and: [
+            { $lte: ['$start_time', '$$NOW'] },
+            { $gt: ['$end_time', '$$NOW'] },
+          ] },
           $or: [
             { current_highest_bid: null, starting_price: { $lt: amount } },
             { current_highest_bid: { $lt: amount } },
@@ -125,7 +128,7 @@ const placeBid = asyncHandler(async (req, res) => {
       bid = created[0];
     });
   } finally {
-    session.endSession();
+    await session.endSession();
   }
 
   // Broadcast to everyone watching this auction in real time.

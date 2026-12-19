@@ -8,6 +8,8 @@ const validate = require('../middleware/validate');
 const { protect, requireRole } = require('../middleware/authMiddleware');
 const {
   listAuctions,
+  listWatchlist,
+  updateWatchlist,
   getAuction,
   createAuction,
   updateAuction,
@@ -27,6 +29,11 @@ const auctionRules = [
     .custom((value, { req }) => new Date(value) > new Date(req.body.start_time))
     .withMessage('end_time must be after start_time'),
 ];
+
+// Register before /:id so "watchlist" isn't parsed as an auction ID.
+router.get('/watchlist', protect, listWatchlist);
+router.put('/:id/watchlist', protect, updateWatchlist);
+router.delete('/:id/watchlist', protect, updateWatchlist);
 
 // Public reads
 router.get('/', listAuctions);

@@ -24,7 +24,7 @@ app.use(helmet());
 // cors: only allow the frontend origin to call this API with credentials.
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:3000',
+    origin: process.env.CLIENT_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000',
     credentials: true,
   })
 );
@@ -35,6 +35,19 @@ app.use(morgan('dev'));
 
 // Parse incoming JSON bodies (req.body)
 app.use(express.json());
+
+// Render terminates HTTPS at its reverse proxy.
+if (process.env.RENDER === 'true') app.set('trust proxy', 1);
+
+if (process.env.SERVE_FRONTEND === 'true') {
+  const path = require('node:path');
+  const dist = path.resolve(__dirname, '../../frontend/dist');
+  app.use(express.static(dist));
+  app.get(/^\/(?!api(?:\/|$)|health(?:\/|$)|socket\.io(?:\/|$)|assets\/).*/, (req, res, next) => {
+    if (!req.accepts('html')) return next();
+    res.sendFile(path.join(dist, 'index.html'));
+  });
+}
 
 // --- Rate limiting ----------------------------------------------------------
 // Why: without this, a single client (or bug in a frontend retry loop) could
